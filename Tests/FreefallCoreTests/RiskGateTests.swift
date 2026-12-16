@@ -145,4 +145,56 @@ final class RiskGateTests: XCTestCase {
         XCTAssertFalse(ElementCheck.labelChangeMatters(role: "AXButton", old: "", new: "Delete"), "nothing to compare")
         XCTAssertFalse(ElementCheck.labelChangeMatters(role: "AXStaticText", old: "Cancel", new: "Delete"), "not a button")
     }
+
+    // MARK: Vietnamese
+
+    func testVietnameseRiskyButtons() {
+        func question(_ label: String, role: String = "AXButton") -> String? {
+            RiskGate.question(for: click(.element(1)), screen: screen([element(1, label, role: role)]), openedApp: nil)
+        }
+        XCTAssertEqual(question("Gửi"), "Click “Gửi” in Mail?")
+        for label in ["Gửi tin nhắn", "Xóa", "Xoá", "XÓA", "Xóa khỏi thư viện ảnh", "Thanh toán", "Tiến hành thanh toán",
+                      "Mua ngay", "Mua hàng", "Đặt hàng", "Đăng", "Đăng bài", "Đăng xuất", "Trả lời", "Chuyển tiền", "Xuất bản",
+                      "Gỡ cài đặt", "Di chuyển vào Thùng rác", "Làm trống Thùng rác…", "Huỷ bỏ thay đổi",
+                      "Gửi".decomposedStringWithCanonicalMapping, "Xoá".decomposedStringWithCanonicalMapping] {
+            XCTAssertNotNil(question(label), label)
+        }
+        for label in ["Đăng nhập", "Đăng ký", "Hủy", "Huỷ bỏ", "Bỏ qua", "Mua sắm", "Đã gửi", "Người gửi", "Lưu", "Chuyển tiếp", "Mưa"] {
+            XCTAssertNil(question(label), label)
+        }
+        XCTAssertNil(question("Xóa tệp và thư mục trên máy Mac của bạn", role: "AXLink"), "a long link text is not a button label")
+    }
+
+    func testVietnameseConfirmAnsweringAWarningAsks() {
+        func question(_ text: String, _ button: String) -> String? {
+            let s = screen(app: "Finder", bundleID: "com.apple.finder", [element(1, text, role: "AXStaticText"), element(2, button)])
+            return RiskGate.question(for: click(.element(2)), screen: s, openedApp: nil)
+        }
+        let warning = "Bạn có chắc chắn muốn xoá vĩnh viễn các mục này không?"
+        for button in ["OK", "Có", "Đồng ý", "Tiếp tục", "Xác nhận"] {
+            XCTAssertNotNil(question(warning, button), button)
+            XCTAssertNotNil(question(warning.decomposedStringWithCanonicalMapping, button), button)
+        }
+        XCTAssertNotNil(question("Bạn không thể hoàn tác tác vụ này.", "Tiếp tục"))
+        XCTAssertNotNil(question("Thanh toán 200.000đ cho đơn hàng?", "Xác nhận"))
+        XCTAssertNil(question(warning, "Hủy"), "Cancel backs out")
+        XCTAssertNil(question("Trường Người gửi là tùy chọn.", "OK"), "Sender is not send")
+        XCTAssertNil(question("Thư đã gửi", "OK"), "Sent is not send")
+    }
+
+    func testVietnameseTrashAndMessagingApps() {
+        let dock = screen(app: "Finder", bundleID: "com.apple.finder", [
+            element(1, "Báo cáo.pdf", role: "AXImage"), element(2, "Thùng rác", role: "AXDockItem"), element(3, "Tài liệu", role: "AXDockItem"),
+        ])
+        XCTAssertNotNil(RiskGate.question(for: .drag(from: .element(1), to: .element(2)), screen: dock, openedApp: nil))
+        XCTAssertNil(RiskGate.question(for: .drag(from: .element(1), to: .element(3)), screen: dock, openedApp: nil))
+        for app in ["Zalo", "Tin nhắn"] {
+            XCTAssertNotNil(RiskGate.question(for: .key([KeyCombo(key: "return")]), screen: dock, openedApp: app), app)
+        }
+    }
+
+    func testVietnameseLabelChanges() {
+        XCTAssertTrue(ElementCheck.labelChangeMatters(role: "AXButton", old: "Hủy", new: "Xóa"))
+        XCTAssertFalse(ElementCheck.labelChangeMatters(role: "AXButton", old: "Xóa", new: "Xoá"), "same word, other tone placement")
+    }
 }

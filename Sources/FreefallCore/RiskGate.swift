@@ -6,7 +6,7 @@ import Foundation
 /// user itself. Covers clicking a Send / Delete / Buy-style button, ⌘Return (send or submit in most
 /// apps), ⇧⌘D in Mail, and Return or a `\n` in a messaging app, where Return sends.
 ///
-/// Labels are matched in English only; this backs up the model's own `confirm`, it doesn't replace it.
+/// Labels are matched in English and Vietnamese only; this backs up the model's own `confirm`, it doesn't replace it.
 enum RiskGate {
 
     /// The question to ask before `action`, or nil when it needs no approval.
@@ -80,6 +80,33 @@ enum RiskGate {
         ["move", "to", "trash"], ["move", "to", "bin"], ["uninstall"], ["sign", "out"], ["log", "out"],
     ]
 
+    /// The same in Vietnamese, in the spelling `normalized` produces. Words are written as separate syllables,
+    /// so these labels may be longer than English ones.
+    private static let vietnameseRiskyPhrases: [[String]] = [
+        "gửi", "đăng bài", "đăng tin", "đăng ảnh", "đăng video", "đăng lên", "đăng ngay", "đăng bình luận",
+        "xuất bản", "nộp", "trả lời",
+        "mua", "thanh toán", "trả tiền", "đặt hàng", "đặt mua", "chuyển tiền", "chuyển khoản",
+        "tiến hành thanh toán", "tiến hành đặt hàng",
+        "xác nhận thanh toán", "xác nhận đặt hàng", "xác nhận chuyển tiền", "xác nhận xóa",
+        "xóa", "gỡ", "loại bỏ", "bỏ thay đổi", "hủy thay đổi", "hủy bỏ thay đổi",
+        "chuyển vào thùng rác", "di chuyển vào thùng rác", "bỏ vào thùng rác", "đưa vào thùng rác", "cho vào thùng rác",
+        "làm trống thùng rác", "làm rỗng thùng rác", "dọn sạch thùng rác", "đổ thùng rác",
+        "đăng xuất",
+    ].map { $0.split(separator: " ").map(String.init) }
+
+    /// "Đăng" alone posts, but "Đăng nhập" (sign in) and "Đăng ký" (sign up) are harmless.
+    private static let vietnameseRiskyLabels: Set<String> = ["đăng"]
+
+    /// Harmless labels that begin with a risky phrase: "Mua sắm" is a Shopping tab.
+    private static let vietnameseHarmlessLabels: Set<String> = ["mua sắm"]
+
+    private static func isVietnameseRisky(_ words: [String]) -> Bool {
+        let label = words.joined(separator: " ")
+        if vietnameseRiskyLabels.contains(label) { return true }
+        return words.count <= 6 && !vietnameseHarmlessLabels.contains(label)
+            && vietnameseRiskyPhrases.contains { words.starts(with: $0) }
+    }
+
     /// The element a click lands on: by id, or the smallest element of `roles` (any role for nil) under a point.
     static func element(at target: Target, in screen: ScreenObservation,
                         roles: Set<String>? = committingRoles) -> UIElementInfo? {
@@ -97,7 +124,15 @@ enum RiskGate {
     /// The words of a label, lowercased, with invisible characters removed ("Se\u{200B}nd" is "send").
     static func words(_ label: String) -> [String] {
         let visible = String(String.UnicodeScalarView(label.unicodeScalars.filter { $0.properties.generalCategory != .format }))
-        return visible.lowercased().split { !$0.isLetter }.map(String.init)
+        return normalized(visible).split { !$0.isLetter }.map(String.init)
+    }
+
+    /// Lowercased and precomposed, with one spelling for Vietnamese words whose tone mark can sit on either
+    /// vowel ("xoá" and "xóa", "huỷ" and "hủy").
+    private static func normalized(_ text: String) -> String {
+        text.precomposedStringWithCanonicalMapping.lowercased()
+            .replacingOccurrences(of: "xoá", with: "xóa")
+            .replacingOccurrences(of: "huỷ", with: "hủy")
     }
 
     /// The element's label (cleaned for display) when clicking it looks outward-facing or destructive.
@@ -105,21 +140,30 @@ enum RiskGate {
         guard committingRoles.contains(element.role), !element.isTextInput else { return nil }
         let words = words(element.label)
         // Short labels only: a long link text that merely mentions "delete" is not a Delete button.
-        guard !words.isEmpty, words.count <= 4, riskyPhrases.contains(where: { words.starts(with: $0) }) else { return nil }
+        let isEnglishRisky = words.count <= 4 && riskyPhrases.contains { words.starts(with: $0) }
+        guard isEnglishRisky || isVietnameseRisky(words) else { return nil }
         return ObservationFormatter.clean(element.label, max: 40)
     }
 
     // MARK: Confirmation dialogs
 
     /// Generic confirm buttons: harmless alone, risky when they answer a warning.
-    private static let confirmLabels: Set<String> = ["ok", "yes", "continue", "confirm", "proceed", "agree", "allow", "i understand"]
+    private static let confirmLabels: Set<String> = ["ok", "yes", "continue", "confirm", "proceed", "agree", "allow", "i understand",
+                                                     "có", "đồng ý", "tiếp tục", "vẫn tiếp tục", "xác nhận", "tiến hành",
+                                                     "chấp nhận", "cho phép", "tôi hiểu", "tôi đã hiểu"]
 
     /// Phrases of a warning that a confirm button would accept.
     private static let warningPhrases = [
         "delete", "erase", "permanently", "cannot be undone", "can't be undone", "can not be undone",
         "remove", "discard", "overwrite", "replace the existing", "will be lost", "send", "purchase", "pay",
         "empty the trash", "uninstall", "factory reset", "sign out", "log out",
+        "xóa", "vĩnh viễn", "không thể hoàn tác", "không thể khôi phục", "gỡ bỏ", "gỡ cài đặt", "loại bỏ",
+        "ghi đè", "thay thế", "sẽ bị mất", "gửi", "mua", "thanh toán", "trả tiền", "chuyển tiền", "chuyển khoản",
+        "đặt hàng", "làm trống thùng rác", "làm rỗng thùng rác", "khôi phục cài đặt gốc", "đăng xuất",
     ]
+
+    /// Vietnamese for "sender" and "sent": they contain the word for "send" but warn of nothing.
+    private static let harmlessWarningPhrases = ["người gửi", "đã gửi"]
 
     /// The warning text on screen when `element` is a generic confirm button ("OK", "Yes") and a visible text
     /// warns of deleting, sending or paying. (The text may be elsewhere on the screen: asking once too often
@@ -131,7 +175,7 @@ enum RiskGate {
             .map { ObservationFormatter.clean([$0.label, $0.value ?? ""].joined(separator: " "), max: 200) }
             + [screen.windowTitle ?? ""]
         for text in texts {
-            let lowered = text.lowercased()
+            let lowered = harmlessWarningPhrases.reduce(normalized(text)) { $0.replacingOccurrences(of: $1, with: " ") }
             let warns = warningPhrases.contains { phrase in
                 lowered.range(of: "\\b" + NSRegularExpression.escapedPattern(for: phrase) + "\\b", options: .regularExpression) != nil
             }
@@ -147,6 +191,7 @@ enum RiskGate {
     static func isTrash(_ label: String) -> Bool {
         let w = words(label)
         return w.contains("trash") || w.contains("bin") || w.contains("delete")
+            || w.contains("xóa") || w.joined(separator: " ").contains("thùng rác")
     }
 
     // MARK: Shell commands
@@ -184,6 +229,7 @@ enum RiskGate {
     private static let messagingAppNames: Set<String> = [
         "messages", "slack", "discord", "whatsapp", "telegram", "microsoft teams", "teams", "signal",
         "messenger", "line", "wechat", "skype",
+        "zalo", "tin nhắn", // "Tin nhắn" is Messages on a Vietnamese Mac
     ]
 
     static func isMessagingApp(screen: ScreenObservation?, openedApp: String?) -> Bool {

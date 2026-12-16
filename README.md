@@ -210,7 +210,7 @@ Freefall has no server. What it sends, and where, depends only on the provider y
 Freefall acts with your permissions on your Mac. These layers keep it in check:
 
 - **The model asks first.** The system prompt requires a `confirm` line right before anything irreversible or outward-facing: sending, posting, submitting, buying, deleting, changing account or security settings.
-- **A risk gate that doesn't trust the model.** If the model forgets to confirm, Freefall asks you itself before clicking a Send, Post, Buy, Delete or similar button, before ⌘Return, before ⇧⌘D in Mail, and before Return in a messaging app, where Return sends. The gate matches English labels; it backs up the model's `confirm`, it doesn't replace it.
+- **A risk gate that doesn't trust the model.** If the model forgets to confirm, Freefall asks you itself before clicking a Send, Post, Buy, Delete or similar button, before ⌘Return, before ⇧⌘D in Mail, and before Return in a messaging app, where Return sends. The gate matches English and Vietnamese labels; it backs up the model's `confirm`, it doesn't replace it.
 - **Password fields.** Their contents are never read or sent. Typing into a password field, or into a field Freefall can't classify, needs your approval for that field.
 - **Guarded actions.** Shortcuts such as ⌘Q, and opening files or non-web URLs, ask with a prompt written by Freefall, not the model.
 - **A "no" stops everything.** Declining a confirmation drops the rest of the batch, including commands the model is still streaming.

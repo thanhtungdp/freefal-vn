@@ -33,7 +33,7 @@ Out of scope:
 - A model choosing a bad but harmless action, or following on-screen text in a way the existing safeguards then catch. Prompt injection that leads to an unconfirmed outward-facing or destructive action is in scope.
 - Security of the model providers themselves, or of Claude Code, Ollama or LM Studio.
 - Attacks that need an attacker who already controls your user account or has physical access to an unlocked Mac.
-- The risk gate missing labels in languages other than English (a known limitation; improvements are welcome as normal pull requests).
+- The risk gate missing labels in languages other than English and Vietnamese (a known limitation; improvements are welcome as normal pull requests).
 
 ## How Freefall handles keys
 

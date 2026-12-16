@@ -12,6 +12,8 @@ All notable changes to Freefall are listed here. The format follows [Keep a Chan
 - App notes: tips for common apps in what the model sees, plus your own in `AppNotes.json`.
 - Progress checks: the model is told when its commands changed nothing, and a task that repeats the same commands without effect stops.
 - Settings has a Done button, and Escape closes it.
+- Vietnamese in the voice language list (Settings > Voice > Language).
+- The risk gate also recognizes Vietnamese labels and warnings ("Gửi", "Xóa", "Thanh toán"), and Return in Zalo.
 
 ### Changed
 
