@@ -315,4 +315,52 @@ final class ActionParserTests: XCTestCase {
         parser.reset()
         XCTAssertEqual(parser.feed("done\n"), [.action(.done)])
     }
+
+    // MARK: DeepSeek's own tool-call format
+
+    private func stream(_ text: String, chunk: Int = 7) -> [ParseResult] {
+        var parser = StreamingActionParser()
+        var results: [ParseResult] = []
+        var rest = Substring(text)
+        while !rest.isEmpty {
+            results += parser.feed(String(rest.prefix(chunk)))
+            rest = rest.dropFirst(chunk)
+        }
+        return results + parser.finish()
+    }
+
+    private func invoke(_ name: String, _ parameters: [(String, String)] = []) -> String {
+        "<｜DSML｜invoke name=\"\(name)\">\n"
+            + parameters.map { "<｜DSML｜parameter name=\"\($0.0)\" string=\"true\">\($0.1)</｜DSML｜parameter>\n" }.joined()
+            + "</｜DSML｜invoke>\n"
+    }
+
+    func testToolCallsWithParametersBecomeCommands() {
+        let calls = "<｜DSML｜function_calls>\n" + invoke("click", [("target", "#15")])
+            + invoke("set", [("target", "#7"), ("text", "xin chào")]) + invoke("type", [("text", "a\nb")])
+            + invoke("run", [("command", "key cmd+t")]) + invoke("look") + "</｜DSML｜function_calls>"
+        let expected = ["click #15", "set #7 \"xin chào\"", "type \"a\\nb\"", "key cmd+t", "look"].compactMap { ActionParser.parse(line: $0) }
+        XCTAssertEqual(stream(calls), expected)
+        XCTAssertEqual(stream(calls.replacingOccurrences(of: ">\n<", with: "><")), expected, "all on one line")
+        XCTAssertEqual(stream("look\n" + invoke("click", [("target", "#3")]) + "done"),
+                       ["look", "click #3", "done"].compactMap { ActionParser.parse(line: $0) })
+    }
+
+    func testACutOffToolCallNeverRuns() {
+        let cut = "<｜DSML｜invoke name=\"click\">\n<｜DSML｜parameter name=\"target\" string=\"true\">#1"
+        XCTAssertFalse(stream(cut).contains { if case .action = $0 { return true } else { return false } })
+        var parser = StreamingActionParser()
+        XCTAssertEqual(parser.feed(cut + "\n"), [])
+        XCTAssertFalse(parser.pending.isEmpty, "reported as cut off")
+        parser.reset()
+        XCTAssertEqual(parser.finish(), [])
+    }
+
+    func testBoldCommandsAndVietnameseDone() {
+        XCTAssertEqual(ActionParser.parse(line: "**click #3**"), ActionParser.parse(line: "click #3"))
+        XCTAssertEqual(ActionParser.parse(line: "**Done**"), .action(.done))
+        XCTAssertEqual(ActionParser.parse(line: "Xong"), .action(.done))
+        XCTAssertEqual(ActionParser.parse(line: "Xong."), .action(.done))
+        XCTAssertEqual(ActionParser.parse(line: "Xong việc A, còn việc B."), .prose("Xong việc A, còn việc B."))
+    }
 }

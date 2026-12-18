@@ -791,7 +791,11 @@ public final class AgentController: ActionExecutorDelegate {
         }
         let onlyInvalid = !finished.invalid.isEmpty && !finished.hadValidOutput
         guard finished.sawUIAction || finished.sawLook || (onlyInvalid && formatRetries < 1) else {
-            if onlyInvalid { ui.agentSaid("I couldn't turn Claude's reply into commands, so I stopped.") }
+            if onlyInvalid {
+                // Name the line that failed: without it nobody can tell what the model got wrong.
+                let problem = (finished.invalid.first ?? "").truncatedForDisplay(160)
+                ui.agentSaid("I couldn't turn the model's reply into commands, so I stopped (\(problem)).")
+            }
             // Only say/annotations/prose: the model answered.
             finishTask()
             return
@@ -809,6 +813,7 @@ public final class AgentController: ActionExecutorDelegate {
             formatRetries += 1
             outgoing = .formatReminder(problems: finished.invalid)
         } else {
+            formatRetries = 0 // Only consecutive unusable replies stop the task.
             outgoing = .continuation(extraFeedback: finished.invalid)
         }
         pendingBatch = finished.uiActions

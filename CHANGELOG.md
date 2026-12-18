@@ -22,6 +22,8 @@ All notable changes to Freefall are listed here. The format follows [Keep a Chan
 
 ### Fixed
 
+- Tool calls in DeepSeek's own format, with the arguments in separate `parameter` tags, were rejected ("click needs a target"). They now run, as do commands in bold.
+- A task stopped at its second unreadable reply even when many good ones came between. Only two in a row stop it now, and the message no longer says "Claude" for other models and shows the line that failed.
 - The command bar cut its conversation, error messages included, down to a one-pixel sliver. Errors now show in full, with Try Again and Settings… buttons.
 - Invisible characters (zero-width spaces, direction marks) in on-screen labels could hide a Send or Delete button from the risk gate. They are now removed.
 

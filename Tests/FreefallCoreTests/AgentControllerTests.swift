@@ -227,7 +227,19 @@ final class AgentControllerTests: XCTestCase {
         await waitUntil { controller.phase == .idle }
         await settle()
         XCTAssertEqual(session.sent.count, 2)
-        XCTAssertEqual(ui.said.last, "I couldn't turn Claude's reply into commands, so I stopped.")
+        XCTAssertEqual(ui.said.last, "I couldn't turn the model's reply into commands, so I stopped "
+                       + "(could not run 'click nowhere': click needs a target like #12 or 640,400).")
+    }
+
+    func testAValidReplyAllowsAnotherFormatReminder() async {
+        await startTask()
+        session.reply("click nowhere\n")
+        await waitUntil("first reminder") { session.sent.count == 2 }
+        session.reply("click #2\nlook\n")
+        await waitUntil("continuation") { session.sent.count == 3 }
+        session.reply("click nowhere\n")
+        await waitUntil("second reminder") { session.sent.count == 4 }
+        XCTAssertTrue(session.sentTexts[3].contains("Your last reply could not be run"))
     }
 
     func testInvalidLinesAlongsideActionsGoToFeedback() async {

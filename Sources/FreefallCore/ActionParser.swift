@@ -48,6 +48,10 @@ public enum ActionParser {
         if let r = line.range(of: #"^(?:[-*•]\s+|\d{1,2}[.)]\s+)"#, options: .regularExpression) {
             line.removeSubrange(r)
         }
+        // **click #3**
+        if line.count > 4, line.hasPrefix("**"), line.hasSuffix("**") {
+            line = String(line.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
+        }
         // `click #3`
         if line.count >= 2, line.hasPrefix("`"), line.hasSuffix("`") {
             line = String(line.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
@@ -150,6 +154,8 @@ public enum ActionParser {
             return .action(.confirm(text))
 
         case "done", "finish", "finished", "complete", "completed", "end", "stop", "exit":
+            return .action(.done)
+        case "xong" where args.isEmpty: // "done", from models answering in Vietnamese
             return .action(.done)
 
         default:
@@ -556,10 +562,105 @@ public enum ActionParser {
     }
 }
 
+/// Collects a tool call written in DeepSeek's own format, which spreads one command over several tags:
+///
+///     <｜DSML｜invoke name="click">
+///     <｜DSML｜parameter name="target" string="true">#15</｜DSML｜parameter>
+///     </｜DSML｜invoke>
+///
+/// and turns it into the line `click #15`. The command is complete, and may run, only once the call is closed.
+struct ToolCallCollector: Sendable {
+    private var name: String?
+    private var values: [String] = []
+    /// The text so far of a parameter whose closing tag hasn't arrived.
+    private var openValue: String?
+
+    var isCollecting: Bool { name != nil }
+    /// The unfinished call, for reporting a reply that was cut off.
+    var pending: String { name.map { ([$0] + values + [openValue ?? ""]).joined(separator: " ") } ?? "" }
+
+    /// Takes one line. nil = the line isn't part of such a call; otherwise the results of the calls it completed.
+    mutating func take(_ line: String) -> [ParseResult]? {
+        guard isCollecting || Self.firstMatch(Self.invokeTag, in: line[...]) != nil else { return nil }
+        var results: [ParseResult] = []
+        var rest = line[...]
+        if openValue != nil { openValue? += "\n" }
+        while true {
+            if let value = openValue {
+                guard let close = Self.firstMatch(Self.closingTag, in: rest) else {
+                    openValue = value + rest
+                    return results
+                }
+                values.append(value + rest[..<close.range.lowerBound])
+                openValue = nil
+                rest = rest[close.range.upperBound...]
+                continue
+            }
+            let tags = [Self.invokeTag, Self.parameterTag, Self.closingTag].enumerated().compactMap { kind, pattern in
+                Self.firstMatch(pattern, in: rest).map { (kind: kind, match: $0) }
+            }
+            guard let next = tags.min(by: { $0.match.range.lowerBound < $1.match.range.lowerBound }) else {
+                // A plain line after a call that was never closed: the call ends here.
+                if !line.contains("DSML"), !rest.allSatisfy(\.isWhitespace) {
+                    results += finishCall()
+                    if let result = ActionParser.parse(line: String(rest)) { results.append(result) }
+                }
+                return results
+            }
+            rest = rest[next.match.range.upperBound...]
+            switch next.kind {
+            case 0:
+                results += finishCall()
+                name = next.match.capture
+            case 1:
+                if isCollecting { openValue = "" }
+            default:
+                results += finishCall()
+            }
+        }
+    }
+
+    /// The end of the reply. A call cut off inside a parameter must not run (`#1` of `#12`).
+    mutating func finish() -> [ParseResult] {
+        guard openValue == nil else {
+            let line = pending
+            self = ToolCallCollector()
+            return [.invalid(line: line, reason: "the command was cut off")]
+        }
+        return finishCall()
+    }
+
+    private mutating func finishCall() -> [ParseResult] {
+        guard let name else { return [] }
+        let arguments = values.map {
+            $0.trimmingCharacters(in: .newlines).replacingOccurrences(of: "\n", with: "\\n")
+        }.joined(separator: " ")
+        self = ToolCallCollector()
+        let result = ActionParser.parse(line: name + " " + arguments)
+        if case .action? = result { return [result!] }
+        // A made-up tool name around a whole command: `run` with "click #15".
+        if let inner = ActionParser.parse(line: arguments), case .action = inner { return [inner] }
+        return result.map { [$0] } ?? []
+    }
+
+    // MARK: Tags
+
+    private static let invokeTag = #"<[^<>]*DSML[^<>]*invoke name="([A-Za-z_-]+)"\s*>"#
+    private static let parameterTag = #"<[^<>/]*DSML[^<>]*parameter name="[^"]*"[^<>]*>"#
+    private static let closingTag = #"</[^<>]*DSML[^<>]*>"#
+
+    private static func firstMatch(_ pattern: String, in text: Substring) -> (range: Range<String.Index>, capture: String)? {
+        guard let range = text.range(of: pattern, options: .regularExpression) else { return nil }
+        let parts = text[range].split(separator: "\"", omittingEmptySubsequences: false)
+        return (range, parts.count > 1 ? String(parts[1]) : "")
+    }
+}
+
 /// Splits a streaming reply into lines and parses each complete line as soon as it arrives,
 /// so actions can run while the model is still writing.
 public struct StreamingActionParser: Sendable {
     private var buffer = ""
+    private var toolCall = ToolCallCollector()
 
     public init() {}
 
@@ -570,20 +671,27 @@ public struct StreamingActionParser: Sendable {
         while let nl = buffer.firstIndex(where: { $0.isNewline }) {
             let line = String(buffer[..<nl])
             buffer.removeSubrange(...nl)
-            if let r = ActionParser.parse(line: line) { results.append(r) }
+            results += parse(line)
         }
         return results
     }
 
     /// Parse whatever is left (the last line usually has no trailing newline).
     public mutating func finish() -> [ParseResult] {
-        defer { buffer = "" }
-        guard let r = ActionParser.parse(line: buffer) else { return [] }
-        return [r]
+        defer { reset() }
+        return parse(buffer) + toolCall.finish()
     }
 
-    public mutating func reset() { buffer = "" }
+    private mutating func parse(_ line: String) -> [ParseResult] {
+        if let results = toolCall.take(line) { return results }
+        return ActionParser.parse(line: line).map { [$0] } ?? []
+    }
 
-    /// Text received but not yet terminated by a newline.
-    public var pending: String { buffer }
+    public mutating func reset() {
+        buffer = ""
+        toolCall = ToolCallCollector()
+    }
+
+    /// Text received but not yet run: an unfinished line or tool call.
+    public var pending: String { toolCall.pending + buffer }
 }
